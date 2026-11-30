@@ -83,6 +83,7 @@ function mergeContainers(full, oldView, parsed, user, profile) {
       continue;
     }
     const next = stripDerived(n);
+    if (c.walletDiscount !== undefined) next.walletDiscount = c.walletDiscount;
     if (sees) cleanMoney(next); else keepMoney(c, next, user);
     next.progressNotes = mergeList(c.progressNotes, next.progressNotes, x => !noteVisibleTo(user, c, x));   // sections they never saw
     if (Array.isArray(c.alerts) || Array.isArray(next.alerts)) next.alerts = mergeList(c.alerts, next.alerts, a => !alertVisible(user, a));

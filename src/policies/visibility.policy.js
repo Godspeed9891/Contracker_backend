@@ -23,7 +23,10 @@ function canSeeIdImage(user, u) {
 }
 const isTerminalAdminUser = u => !!u && u.role === 'admin' && u.department === 'Admin' && !!u.terminalId;
 function referralVisibleTo(user, profile, r) {
-  return (!!profile && r.referrerName === profile.name) || (isTerminalAdminUser(user) && !!r.terminalId && r.terminalId === user.terminalId);
+  if (!user || !r) return false;
+  if (user.role === 'admin' && user.department === 'Admin') return r.terminalId === user.terminalId;
+  if (user.role === 'importer' || user.role === 'agent') return !!profile && (r.referrerId ? r.referrerId === user.id : r.referrerName === profile.name);
+  return false;
 }
 function canEditReferralStatus(user, r) { return isTerminalAdminUser(user) && (!r || r.terminalId === user.terminalId); }
 function channelAllowed(user, profile, channel, m) {

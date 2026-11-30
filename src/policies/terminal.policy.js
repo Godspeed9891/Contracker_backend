@@ -1,7 +1,7 @@
 const { deepEqual } = require('../utils/compare');
 const { isSctl, isTerminalAdmin } = require('./role.policy');
 
-const TERMINAL_EDITABLE = ['name', 'address', 'freeDays', 'dailyPenaltyRate', 'deptStageAccess'];
+const TERMINAL_EDITABLE = ['name', 'address', 'freeDays', 'dailyPenaltyRate', 'deptStageAccess', 'referralBonus'];
 const STAGE_COUNT = 15;
 const STAGE_DEPTS = ['Documentation', 'DTI', 'Field Staff', 'Operations', 'Transport', 'Accountant'];
 const okNumber = v => v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e9);
@@ -30,6 +30,10 @@ function checkOwnTerminalEdit(oldArr, newArr, user) {
         if (!Array.isArray(list) || list.some(n => !Number.isInteger(n) || n < 0 || n >= STAGE_COUNT)) return 'Invalid stage list for ' + dept + '.';
       }
     }
+    if (t.referralBonus !== undefined) {
+  const b = t.referralBonus;
+  if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).some(k => !['enabled', 'ft40', 'ft20'].includes(k)) || typeof b.enabled !== 'boolean' || !okNumber(b.ft40) || !okNumber(b.ft20)) return 'Invalid referral bonus settings.';
+}
   }
   return null;
 }

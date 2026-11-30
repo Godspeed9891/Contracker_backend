@@ -119,6 +119,8 @@
   .job-row .bol{font-size:11px;color:var(--ink-soft);font-family:'IBM Plex Mono',monospace;}
   .job-row .stage-lbl{font-size:12.5px;color:var(--ink-soft);}
   .job-row .owner{font-size:11.5px;color:var(--ink-soft);}
+  .job-row.letter-row{grid-template-columns:minmax(200px,1.3fr) 1fr 1.5fr 1.4fr 100px;}
+  .job-row.letter-row .cnum{overflow-wrap:anywhere;}
   @media (max-width:700px){ .job-row{grid-template-columns:1fr;gap:4px;} }
   .flag{display:inline-flex;align-items:center;gap:5px;background:var(--rust-soft);color:var(--stamp);border:1px solid #E3B3AC;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:20px;text-transform:uppercase;letter-spacing:.4px;}
   .flag::before{content:"●";font-size:8px;}
@@ -701,7 +703,7 @@ const ALERT_TYPES = {
   'DSS':{action:'Container seal does not match the terminal record. Do not accept delivery — contact Terminal Admin immediately.'}
 };
 const CLIENT_DOC_TYPES = ['Bill of Lading','PAAR','Other']; // what an importer or agent may upload themselves
-function docTypesFor(){ return (state.role==='importer'||state.role==='agent') ? CLIENT_DOC_TYPES : (isTransport() ? TRANSPORT_DOC_TYPES : DOC_TYPES); }
+function docTypesFor(){ const l = (state.role==='importer'||state.role==='agent') ? CLIENT_DOC_TYPES : (isTransport() ? TRANSPORT_DOC_TYPES : DOC_TYPES); return Array.from(new Set(l)).filter(t=>t!=='Other').concat('Other'); }
 function docShownToMe(d){ return !isTransport() || TRANSPORT_DOC_TYPES.includes(d.type) || d.uploadedBy===state.person; }
 const DOC_TYPES = ['Transfer Letter','Landing Certificate','Inspection Act','Exit Note','Gate Pass','PAAR','Bill of Lading','Duty Receipt','Manifest','SGD','Assessment Notice','SON Remita Payment Receipt','Interchange','Other'];
 const TRANSPORT_DOC_TYPES = ['Interchange','Other']; /* what transport staff upload and see */
@@ -1186,6 +1188,15 @@ async function saveTransporter(id){
 }
 function checkMasterHold(){ if(state.settings.masterHold && !isSCTL()){ toast('Master Hold is active — SCTL has frozen this action platform-wide.'); return true; } return false; }
 function hidePartyNames(){ return isCustoms() || state.role==='sctl'; }
+/* Customs never learn who in the terminal answered: any staff member shows as "Terminal staff" (and a client's name is not shown either). */
+function maskStaff(name, c){
+  if(!isCustoms() || !name || name===state.person || name==='Terminal staff') return name;
+  const u = (state.users||[]).find(x=>x.name===name);
+  if(u && u.role==='customs') return name;
+  if(u && (u.role==='admin' || u.role==='sctl')) return 'Terminal staff';
+  if(c && (c.owner===name || c.agent===name)) return 'Client';
+  return u ? 'Client' : name;
+}
 function ownerAgentLabel(c){
   if(hidePartyNames()) return ''; /* customs officers do not see who owns a job */
   const parts = [];
@@ -1235,7 +1246,7 @@ function jobExpensesOf(c){
   return n(f.mptRating)+n(f.shippingRating)+n(f.terminalCharges)+n(f.clearingExpenses)+n(f.transportation)+n(f.manifestExpenses)+n(f.paarExpenses)+n(f.customsDuties)+n(f.sonRemitaAmount)+jobOtherOf(c);
 }
 function jobOtherOf(c){ return ((c.financial&&c.financial.otherExpenses)||[]).reduce((s,o)=>s+(Number(o.amount)||0),0); }
-function jobProfitOf(c){ return (Number(c.financial&&c.financial.processingCharge)||0) - jobExpensesOf(c); }
+function jobProfitOf(c){ return (Number(c.financial&&c.financial.processingCharge)||0) - walletDiscountOf(c) - jobExpensesOf(c); }
 function plLabel(v){ return v>0 ? 'Profit '+fmtNaira(v) : (v<0 ? 'Loss '+fmtNaira(-v) : 'Break-even'); }
 function plColor(v){ return v>0 ? '#1B6B3A' : (v<0 ? '#B3261E' : 'inherit'); }
 function financeProfitHTML(c){
@@ -1304,7 +1315,7 @@ function _loadSeen(){ try{ const raw = localStorage.getItem(_seenKey()); if(raw!
 function _saveSeen(m){ __seenMem[_seenKey()] = m; try{ localStorage.setItem(_seenKey(), JSON.stringify(m)); }catch(e){} }
 function _noteKey(c,n){ return c.id+':'+(n.id || (n.date+'|'+n.by)); }
 const CUSTOMS_ALERT_TYPES = ['DC Revenue','DC Valuation','T&T']; /* the only alerts Customs sees */
-function myAlerts(c){ if(isTransport()) return []; return (c.alerts||[]).filter(a=>!isCustoms() || CUSTOMS_ALERT_TYPES.includes(a.type)); }
+function myAlerts(c){ if(isTransport() || isCustoms()) return []; return (c.alerts||[]).filter(a=>!isCustoms() || CUSTOMS_ALERT_TYPES.includes(a.type)); }
 function noteRoleOfName(name){ const u=(state.users||[]).find(x=>x.name===name); if(!u) return null; return u.role==='admin'?'staff':u.role; }
 /* Every comment belongs to one section: customs, importer, agent, or staff (internal). Replies stay in their parent's section. */
 function noteAudience(c,n){
@@ -1451,6 +1462,7 @@ function serverSetupHTML(){
 function welcomeHTML(){
   return `
     <p class="welcome-pitch">Containerized-cargo tracking for every registered bonded terminal — one platform for terminal staff, importers, clearing agents, Customs, and SCTL oversight.</p>
+    ${pendingRefCode()?`<div class="demo-box" style="margin-bottom:12px;">You were invited with referral code <b>${jobEsc(pendingRefCode())}</b>. Choose Create an Account and it will be filled in for you.</div>`:''}
     <div class="welcome-actions">
       <button class="btn full" onclick="setAuthView('signin')">Sign In</button>
       <button class="btn full secondary" onclick="setAuthView('register')">Create an Account</button>
@@ -1502,6 +1514,7 @@ function registerHTML(){
           ${activeTerminals.map(t=>`<option value="${t.id}">${t.name}</option>`).join('')}
           <option value="__new__">+ Register a new Bonded Terminal</option>
         </select></div>
+      <div class="field" id="r-ref-field" style="display:none;"><label>Referral code (optional)</label><input type="text" id="r-ref" value="${jobEsc(d.refCode||pendingRefCode())}" placeholder="e.g. REF-1A2B3C"><div class="fhint">Fill this in if an importer or agent invited you.</div></div>
       <div class="field" id="r-new-terminal-fields" style="display:none;">
         <label>New terminal name</label><input type="text" id="r-terminal-name" placeholder="e.g. Coastal Bonded Terminal Ltd">
         <label style="margin-top:10px;">New terminal address</label><input type="text" id="r-terminal-address" placeholder="e.g. Tin Can Island, Lagos">
@@ -1527,6 +1540,7 @@ function onRegRoleChange(){
   document.getElementById('r-dept-field').style.display = role==='admin' ? 'block' : 'none';
   document.getElementById('r-org-field').style.display = (role==='admin'||role==='customs') ? 'none' : 'block';
   document.getElementById('r-terminal-field').style.display = role==='customs' ? 'none' : 'block';
+  const rf=document.getElementById('r-ref-field'); if(rf) rf.style.display=(role==='importer'||role==='agent')?'block':'none';
   if(role==='customs') document.getElementById('r-new-terminal-fields').style.display='none';
 }
 function onRegTerminalChange(){
@@ -1696,7 +1710,7 @@ document.addEventListener('submit', async function(e){
     const org = document.getElementById('r-org').value.trim() || (role==='admin' ? 'Bonded Terminal Staff' : (role==='customs' ? 'Nigeria Customs Service' : 'Independent'));
     const department = role==='admin' ? document.getElementById('r-dept').value : null;
     // Keep what was typed so a validation message doesn't wipe the whole form.
-    state.regDraft = {name, email, phone, org, role, department,
+    state.regDraft = {name, email, phone, org, role, department, refCode:((document.getElementById('r-ref')||{}).value||'').trim().toUpperCase(),
       terminalSel: (document.getElementById('r-terminal')||{}).value,
       newTerminalName: (document.getElementById('r-terminal-name')||{}).value||'',
       newTerminalAddress: (document.getElementById('r-terminal-address')||{}).value||''};
@@ -1714,7 +1728,7 @@ document.addEventListener('submit', async function(e){
         newTerminal = {name:tName, address:tAddr};
       } else terminalId = tSel;
     }
-    state.regDraft = {name, email, phone, password, org, role, department, terminalId, newTerminal};
+    state.regDraft = {name, email, phone, password, org, role, department, terminalId, newTerminal, refCode:((document.getElementById('r-ref')||{}).value||'').trim().toUpperCase()};
     state.otp = null; state.otpChannel = null; state.otpSent = false; state.verifyToken = null;
     setAuthView('otp');
   }
@@ -1788,7 +1802,8 @@ async function submitIdVerification(){
     terminalId, status:'pending_verification', uniqueId:genUniqueId(d.name),
     stationedAt: STATIONS[0], profilePic:null, corporateRegNumber:null,
     idType, idImage, idFileName:file.name, isNewTerminalAdmin,
-    verifiedBy:null, verifiedDate:null
+    verifiedBy:null, verifiedDate:null,
+    usedReferralCode: ((d.role==='importer'||d.role==='agent') && d.refCode) ? d.refCode : null, registeredDate:new Date().toISOString()
   };
   // The server saves the password, the pending profile and (for a new bonded
   // terminal) the pending terminal together, or not at all.
@@ -2124,7 +2139,7 @@ function jobListHTML(list, opts){
     const dupBadge = c.duplicateFlag ? `<span class="flag" style="margin-left:4px;" title="Also registered by ${c.duplicateFlag.terminalNames.join(', ')}">DUPLICATE</span>` : '';
     return `<div class="job-row" data-cnum="${c.containerNumber.toLowerCase()}" data-bol="${c.billOfLading.toLowerCase()}" data-owner="${hidePartyNames()?'':(c.owner||'')}" data-agent="${hidePartyNames()?'':(c.agent||'')}" data-alert="${alerts.length?1:0}" data-dup="${c.duplicateFlag?1:0}" data-stage="${c.stageIdx}" data-stagegroup="${c.steppedDown.status?'stepped':stageGroup(c)}" onclick="openContainer('${c.id}')">
       <div class="cnum">${c.containerNumber}${dupBadge}${noteBadgeHTML(c)}</div>
-      <div><div>${c.item}</div><div class="bol">${c.billOfLading} · ${c.size}${(!isCustoms()&&(c.eta||c.arrivedDate))?' · '+etaHTML(c):''}${(!c.bolComplete&&!isCustoms())?' · <span style=\'color:#8F6F22\'>DTI assessment pending</span>':''}${c.transporter&&c.transporter.name?` · <span class="mono" style="font-size:10px;">Transporter: ${c.transporter.name}</span>`:''}</div>${opts.showReturn?emptyReturnLineHTML(c):''}</div>
+      <div><div>${isCustoms()?(c.transferLetterNumber?'Transire '+jobEsc(c.transferLetterNumber):'No transire yet'):c.item}</div><div class="bol">${c.billOfLading} · ${c.size}${(!isCustoms()&&(c.eta||c.arrivedDate))?' · '+etaHTML(c):''}${(!c.bolComplete&&!isCustoms())?' · <span style=\'color:#8F6F22\'>DTI assessment pending</span>':''}${(!isCustoms()&&c.transporter&&c.transporter.name)?` · <span class="mono" style="font-size:10px;">Transporter: ${c.transporter.name}</span>`:''}</div>${opts.showReturn?emptyReturnLineHTML(c):''}</div>
       <div class="stage-lbl">${stage.label}</div>
       <div class="owner">${colText}</div>
       <div>${statusHtml}</div>
@@ -2183,7 +2198,8 @@ function userDashboardHTML(){
       <div class="panel-head"><h3>Containers</h3>
         <div class="toolbar"><input type="text" id="job-search" placeholder="Search container or Bill of Lading…" oninput="filterJobRows(this.value)"></div></div>
       <div class="panel-body" style="padding:0 18px;" id="job-list">${jobListHTML(list)}</div>
-    </div>`;
+    </div>
+    ${referralDashCardHTML()}`;
 }
 function actionListHTML(){
   const list = visibleContainers();
@@ -2263,7 +2279,7 @@ function supportHTML(){
     <div class="topbar"><div><h1>Support</h1><div class="desc">Message importers, clearing agents, or your own team.</div></div></div>
     <div class="detail-grid">
       <div>
-        <div class="panel"><div class="panel-head"><h3>Conversation</h3></div>
+        <div class="panel"><div class="panel-head"><h3>${jobEsc(threadTitle(activeThread))}</h3></div>
           <div class="panel-body">
             <div id="thread-msgs" style="max-height:380px; overflow-y:auto; margin-bottom:14px;">
               ${msgs.length? msgs.map(m=>msgBubbleHTML(m)).join('') : '<div class="tag-line">No messages in this thread yet.</div>'}
@@ -2294,7 +2310,12 @@ function msgBubbleHTML(m){
     ${mine?`<div class="msg-meta" style="margin-top:4px;"><a href="#" onclick="startMsgEdit('${m.id}');return false;">Edit</a> · <a href="#" style="color:var(--rust);" onclick="confirmDeleteMsg('${m.id}');return false;">Delete</a></div>`:''}
   </div>`;
 }
-function openThread(key){ state.supportThreadKey = key; renderTab(); setTimeout(()=>{ const el=document.getElementById('thread-msgs'); if(el){ el.scrollTop=el.scrollHeight; const p=el.closest('.panel'); if(p) p.scrollIntoView({block:'start',behavior:'smooth'}); } },30); }
+function threadTitle(k){ k=String(k||''); if(k.startsWith('internal:')) return 'Internal Staff Chat'; if(k.startsWith('customs:')) return 'Customs (Mother Port)'; if(k.startsWith('sctl:')) return 'SCTL (platform support)'; if(k.startsWith('client:')) return k.slice(7); return 'Conversation'; }
+/* Clicking a person or team opens their chat box right away: the thread scrolls into view, shows the latest message and the cursor is in the message box. */
+function openThread(key){
+  state.supportThreadKey = key; renderTab();
+  setTimeout(()=>{ const m=document.getElementById('thread-msgs'); if(!m) return; m.scrollTop=m.scrollHeight; const p=m.closest('.panel'); if(p && p.scrollIntoView) p.scrollIntoView({block:'start',behavior:'smooth'}); const t=document.getElementById('msg-text'); if(t) t.focus({preventScroll:true}); },60);
+}
 async function sendMessage(channel){
   const textEl = document.getElementById('msg-text');
   const text = textEl ? textEl.value.trim() : '';
@@ -2314,54 +2335,195 @@ async function sendMessage(channel){
   renderTab();
 }
 
-/* ========================= REFERRALS ========================= */
+/* ========================= REFERRALS & REFERRAL WALLET =========================
+   Every importer and agent has a referral code and link. Someone who signs up with it is listed as their referral. When that
+   customer's job is cleared and its empty container is back (stage 15) without ever being stepped down, the link owner's wallet is
+   credited: 50,000 Naira for a 40ft, 25,000 Naira for a 20ft. Wallet money is used as a discount on any of the owner's own jobs. */
+const BONUS_40FT = 50000, BONUS_20FT = 25000;
+function terminalBonus(tid){
+  const t = terminalById(tid) || {}, b = t.referralBonus || {};
+  const num = (v,d)=> (v===undefined||v===null||v===''||!Number.isFinite(Number(v))||Number(v)<0) ? d : Math.round(Number(v));
+  return {enabled: b.enabled!==false, ft40: num(b.ft40, BONUS_40FT), ft20: num(b.ft20, BONUS_20FT)};
+}
+function myBonus(){ return terminalBonus(state.terminalId); }
+async function saveReferralBonus(turn){
+  const t = terminalById(state.terminalId); if(!t){ toast('Terminal not found.'); return; }
+  const cur = terminalBonus(t.id);
+  const f40 = document.getElementById('rb-40'), f20 = document.getElementById('rb-20');
+  const a = f40 ? f40.value : cur.ft40, b = f20 ? f20.value : cur.ft20;
+  if(a===''||b===''||!(Number(a)>=0)||!(Number(b)>=0)){ toast('Enter both bonus amounts (0 or more).'); return; }
+  const enabled = turn==='on' ? true : (turn==='off' ? false : cur.enabled);
+  t.referralBonus = {enabled, ft40:Math.round(Number(a)), ft20:Math.round(Number(b))};
+  if(!(await saveTerminals(state.terminals))) return;
+  await pushLog(`Referral bonus ${turn?('switched '+turn):'updated'} by ${state.person}: 40ft ${fmtNaira(t.referralBonus.ft40)}, 20ft ${fmtNaira(t.referralBonus.ft20)}${enabled?'':' (bonus is OFF)'}`, 'Admin', t.id);
+  toast(turn==='off'?'Referral bonus switched off.':(turn==='on'?'Referral bonus switched on.':'Referral bonus amounts saved.'));
+  renderTab();
+}
+function refCodeOf(u){ let h=5381; const s=String((u&&u.id)||''); for(let i=0;i<s.length;i++) h=((h*33)^s.charCodeAt(i))>>>0; return 'REF-'+h.toString(36).toUpperCase().padStart(6,'0').slice(-6); }
+function myRefUser(){ return state.users.find(u=>u.id===state.userId) || {id:state.userId, name:state.person}; }
+function refLinkOf(u){ const base=(location.href||'').split('#')[0].split('?')[0]; return base+'?ref='+encodeURIComponent(refCodeOf(u)); }
+try{ const p=new URLSearchParams(location.search).get('ref'); if(p) localStorage.setItem('ct_ref', p.trim().toUpperCase()); }catch(e){}
+function pendingRefCode(){ try{ return localStorage.getItem('ct_ref')||''; }catch(e){ return ''; } }
+function sumAmt(list){ return list.reduce((s,r)=>s+(Number(r.amount)||0),0); }
+function walletOf(name){
+  const rows=(state.referrals||[]).filter(r=>r.referrerName===name);
+  const credits=rows.filter(r=>r.kind==='credit'), redeems=rows.filter(r=>r.kind==='redeem');
+  const earned=sumAmt(credits), used=sumAmt(redeems);
+  return {credits, redeems, earned, used, balance:earned-used};
+}
+function walletDiscountOf(c){
+  if(!c || isCustoms()) return 0;
+  if(c.walletDiscount!=null) return Number(c.walletDiscount)||0;
+  return sumAmt((state.referrals||[]).filter(r=>r.kind==='redeem' && r.jobId===c.id));
+}
+function referralPeople(name){ return (state.referrals||[]).filter(r=>!r.kind && r.referrerName===name).sort((a,b)=>new Date(b.date)-new Date(a.date)); }
+function referralCredits(r){ return (state.referrals||[]).filter(x=>x.kind==='credit' && x.referralId===r.id); }
+const REF_STATUS_LABEL = {pending:'Signed up, no cleared job yet', approved:'Approved', rewarded:'Bonus earned', declined:'Declined'};
+function refPillClass(st){ return st==='rewarded'?'ok':(st==='approved'?'wait':(st==='declined'?'danger':'done')); }
+function refTypeWord(t){ return /agent/.test(String(t||''))?'Agent':'Importer'; }
+function referredListHTML(people){
+  if(!people.length) return '<div class="tag-line">Nobody has signed up with your link yet. Share it and they will appear here.</div>';
+  return people.map(r=>{ const cr=referralCredits(r), bonus=sumAmt(cr);
+    return `<div class="action-item" style="align-items:flex-start;gap:12px;flex-wrap:wrap;"><div class="txt" style="min-width:0;flex:1 1 220px;">
+      <b>${jobEsc(r.referredName)}</b> <span class="pill done" style="margin-left:4px;">${refTypeWord(r.type)}</span>
+      <div class="tag-line">${fmtDate(r.date)} · ${cr.length} cleared job${cr.length===1?'':'s'}${bonus?` · bonus ${fmtNaira(bonus)}`:''}</div>
+      ${cr.map(x=>`<div class="tag-line">✓ ${jobEsc(x.containerNumber||'')} (${jobEsc(x.size||'')}) cleared, empty returned: <b>+${fmtNaira(x.amount)}</b></div>`).join('')}</div>
+      <span class="pill ${refPillClass(r.status)}">${REF_STATUS_LABEL[r.status]||r.status}</span></div>`; }).join('');
+}
+function referralDashCardHTML(){
+  if(!(state.settings&&state.settings.features&&state.settings.features.referrals) || !(state.role==='importer'||state.role==='agent')) return '';
+  const w=walletOf(state.person), people=referralPeople(state.person);
+  return `<div class="panel" id="my-referrals"><div class="panel-head"><h3>My referrals</h3>
+      <div class="toolbar"><button class="btn small secondary" onclick="switchTab('referrals')">Wallet and referral link</button></div></div>
+    <div class="panel-body">
+      <div class="fin-row" style="font-weight:700;"><span>Referral wallet balance</span><span>${fmtNaira(w.balance)}</span></div>
+      ${myBonus().enabled?'':'<div class="hint" style="margin-bottom:8px;">Referral bonuses are switched off at your terminal for now. Money already in your wallet can still be used.</div>'}
+      <div class="tag-line" style="margin:4px 0 10px;">${people.length} ${people.length===1?'person':'people'} referred by you. You earn ${fmtNaira(myBonus().ft40)} for every 40ft and ${fmtNaira(myBonus().ft20)} for every 20ft they clear.</div>
+      ${referredListHTML(people.slice(0,5))}${people.length>5?`<div class="tag-line" style="margin-top:6px;">+ ${people.length-5} more in Refer &amp; Earn</div>`:''}
+    </div></div>`;
+}
+function referralExamplesHTML(tid){
+  const b = terminalBonus(tid||state.terminalId), N=fmtNaira;
+  const ex = (ok,title,body,res)=>`<div style="border:1px solid var(--line,#dde);border-radius:8px;padding:10px 12px;margin-bottom:8px;"><div style="font-weight:600;margin-bottom:3px;">${ok?'✔':'✖'} ${title}</div><div class="tag-line">${body}</div><div style="margin-top:4px;"><b>${res}</b></div></div>`;
+  return `<div class="panel"><div class="panel-head"><h3>Examples: how the referral bonus works</h3></div><div class="panel-body">
+    ${b.enabled?'':'<div class="hint" style="margin-bottom:8px;">The bonus is switched off at this terminal right now, so no new bonus is earned. The examples show how it works when it is on.</div>'}
+    ${ex(true,'A 40ft job, cleared and the empty returned','Ngozi shares her link. Tunde signs up with it and brings one 40ft container. The job is cleared and the empty container is returned, with no step down.',`Ngozi earns ${N(b.ft40)} in her wallet.`)}
+    ${ex(true,'A 20ft job','Chika, a clearing agent, refers Musa. Musa brings a 20ft container that is cleared and the empty returned.',`Chika earns ${N(b.ft20)}.`)}
+    ${ex(true,'Two jobs from the same person','Tunde brings a 40ft and a 20ft container, and both are cleared with the empties returned.',`Ngozi earns ${N(b.ft40)} + ${N(b.ft20)} = ${N(b.ft40+b.ft20)}.`)}
+    ${ex(false,'Job stepped down','The referred customer\'s container was stepped down at any point, even if it was reactivated later.','No bonus for that job.')}
+    ${ex(false,'Job not finished yet','The container is still in progress, or cleared but the empty has not been returned.','No bonus yet. It is paid as soon as the empty is returned.')}
+    ${ex(true,'Using the wallet',`Ngozi has ${N(b.ft40)} in her wallet. She applies ${N(20000)} as a discount on one of her jobs with a processing charge of ${N(80000)}.`,`She pays ${N(60000)} for that job and keeps ${N(b.ft40-20000)} in the wallet.`)}
+  </div></div>`;
+}
 function referralsHTML(){
-  const mine = state.referrals.filter(r=>r.referrerName===state.person);
-  const type = state.role==='importer' ? 'importer_discount' : (state.role==='agent' ? 'agent_discount' : 'staff_commission');
-  const rewardWord = type==='staff_commission' ? 'commission' : 'discount';
+  const me=myRefUser(), w=walletOf(state.person), code=refCodeOf(me), link=refLinkOf(me);
+  const people=referralPeople(state.person);
+  const usable=visibleContainers().filter(c=>!c.steppedDown.status && c.stageIdx<14);
+  const ledger=[].concat(w.credits.map(x=>({d:x.date,t:'in',x})), w.redeems.map(x=>({d:x.date,t:'out',x}))).sort((a,b)=>new Date(b.d)-new Date(a.d));
+  const msg=encodeURIComponent('Use ConTracker to follow your containers from customs clearance to the empty return. Sign up with my link: '+link);
   return `
-    <div class="topbar"><div><h1>Refer & Earn</h1><div class="desc">Refer someone to a bonded terminal on ConTracker and earn a ${rewardWord} once it is approved.</div></div></div>
-    <div class="panel"><div class="panel-body">
+    <div class="topbar"><div><h1>Refer &amp; Earn</h1><div class="desc">Share your link. When a new importer or agent you referred gets a job cleared and the empty container returned, you earn ${fmtNaira(myBonus().ft40)} for a 40ft and ${fmtNaira(myBonus().ft20)} for a 20ft, paid into your wallet.</div></div></div>
+    ${myBonus().enabled?'':'<div class="panel"><div class="panel-body"><b>Referral bonuses are switched off at your terminal for now.</b> New bonuses are not earned until it is switched back on. Money already in your wallet can still be used.</div></div>'}
+    <div class="metric-row">
+      <div class="metric"><div class="num">${fmtNaira(w.balance)}</div><div class="lbl">Wallet balance</div></div>
+      <div class="metric"><div class="num">${fmtNaira(w.earned)}</div><div class="lbl">Total earned</div></div>
+      <div class="metric"><div class="num">${fmtNaira(w.used)}</div><div class="lbl">Used as discount</div></div>
+      <div class="metric"><div class="num">${people.length}</div><div class="lbl">People referred</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h3>Your referral link</h3></div><div class="panel-body">
+      <div class="field"><label>Share this link</label><input type="text" id="ref-link" readonly value="${jobEsc(link)}" onclick="this.select()"></div>
+      <div class="tag-line" style="margin-bottom:8px;">Your code: <b class="mono">${code}</b>. Someone can also type it in the Referral code box when they create an account.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn small" onclick="copyRefLink()">Copy link</button><a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/?text=${msg}">Share on WhatsApp</a></div>
+      <div class="hint" style="margin-top:8px;">A bonus is paid once for each job: only when the person you referred brings a job, it is cleared, the empty container is returned, and the job was never stepped down.</div>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>Use your wallet</h3></div><div class="panel-body">
+      ${w.balance<=0 ? '<div class="tag-line">Your wallet is empty. Money appears here as soon as a job of someone you referred is cleared and its empty container is returned.</div>' :
+        (usable.length===0 ? '<div class="tag-line">You have no active job to apply a discount to right now.</div>' : `
+        <div class="tag-line" style="margin-bottom:8px;">Take any amount up to ${fmtNaira(w.balance)} off the processing charge of any of your active jobs.</div>
+        <div class="field"><label>Job</label><select id="wl-job">${usable.map(c=>`<option value="${c.id}">${jobEsc(c.containerNumber)} · ${jobEsc(c.size)} · ${jobEsc(c.item)}</option>`).join('')}</select></div>
+        <div class="field"><label>Amount (₦)</label><input type="number" id="wl-amt" min="1" step="1" max="${w.balance}" placeholder="Amount (₦)"></div>
+        <button class="btn small" onclick="useWalletOnJob()">Apply discount</button>`)}
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>Wallet history</h3></div><div class="panel-body">
+      ${ledger.length===0 ? '<div class="tag-line">No wallet activity yet.</div>' : ledger.map(({t,x})=> t==='in'
+        ? `<div class="fin-row"><span>+ Bonus: ${jobEsc(x.referredName||'')} cleared ${jobEsc(x.containerNumber||'a job')} (${jobEsc(x.size||'')})<span class="tag-line" style="display:block;">${fmtDate(x.date)}</span></span><span style="color:#1B6B3A;">+${fmtNaira(x.amount)}</span></div>`
+        : `<div class="fin-row"><span>− Discount on ${jobEsc(x.containerNumber||'a job')}<span class="tag-line" style="display:block;">${fmtDate(x.date)}</span></span><span style="color:#B3261E;">−${fmtNaira(x.amount)}</span></div>`).join('')}
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>People you referred</h3></div><div class="panel-body">${referredListHTML(people)}</div></div>
+    <div class="panel"><div class="panel-head"><h3>Refer someone who is not signed up yet</h3></div><div class="panel-body">
+      <div class="tag-line" style="margin-bottom:8px;">Tell the terminal about a company or agent. Their bonus counts once they open an account and their job is cleared.</div>
       <div class="field"><label>Referred party name</label><input type="text" id="ref-name" placeholder="Company or contact name"></div>
       <div class="field"><label>Contact (phone or email)</label><input type="text" id="ref-contact" placeholder="080XXXXXXXX or email"></div>
       <div class="field"><label>Note (optional)</label><textarea id="ref-note" rows="2"></textarea></div>
       <button class="btn small" onclick="submitReferral()">Submit referral</button>
     </div></div>
-    <div class="panel"><div class="panel-head"><h3>Your referrals</h3></div>
-      <div class="panel-body">
-        ${mine.length===0? '<div class="tag-line">No referrals submitted yet.</div>' :
-          mine.map(r=>`<div class="action-item"><div class="txt"><b>${r.referredName}</b><div class="tag-line">${r.referredContact} · ${fmtDate(r.date)}</div></div>
-            <span class="pill ${r.status==='rewarded'?'ok':(r.status==='approved'?'wait':(r.status==='declined'?'danger':'done'))}">${r.status}</span></div>`).join('')}
-      </div></div>`;
+    ${referralExamplesHTML(state.terminalId)}`;
+}
+function copyRefLink(){
+  const t=(document.getElementById('ref-link')||{}).value||'';
+  const done=()=>toast('Referral link copied. Paste it into WhatsApp, SMS or email.');
+  try{ if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(done, ()=>fallbackCopy(t, done)); return; } }catch(e){}
+  fallbackCopy(t, done);
+}
+async function useWalletOnJob(){
+  const jid=(document.getElementById('wl-job')||{}).value, amt=Math.round(Number((document.getElementById('wl-amt')||{}).value));
+  const c=byId(jid), w=walletOf(state.person);
+  if(!c){ toast('Choose a job.'); return; }
+  if(!(amt>0)){ toast('Enter the amount to use.'); return; }
+  if(amt>w.balance){ toast('That is more than your wallet balance ('+fmtNaira(w.balance)+').'); return; }
+  const charge=Number(c.financial&&c.financial.processingCharge)||0, already=walletDiscountOf(c);
+  if(charge>0 && already+amt>charge){ toast('The discount on a job cannot be more than its processing charge ('+fmtNaira(charge)+').'); return; }
+  const rec={id:'x'+Date.now(), kind:'redeem', referrerName:state.person, referrerRole:state.role, terminalId:c.terminalId, jobId:c.id, containerNumber:c.containerNumber, amount:amt, status:'applied', date:new Date().toISOString()};
+  state.referrals.push(rec);
+  if(!(await saveReferrals())){ state.referrals=state.referrals.filter(x=>x!==rec); return; }
+  await pushLog(`${state.person} used ${fmtNaira(amt)} from the referral wallet as a discount on ${c.containerNumber}`, 'Accountant', c.terminalId);
+  toast(fmtNaira(amt)+' taken off '+c.containerNumber+'.');
+  renderTab();
 }
 function referralsAdminHTML(){
-  const all = isSCTL() ? state.referrals : state.referrals.filter(r=>r.terminalId===state.terminalId);
-  const list = all.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
+  const rows = isSCTL() ? state.referrals : state.referrals.filter(r=>r.terminalId===state.terminalId);
+  const list = rows.filter(r=>!r.kind).slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
+  const credits = rows.filter(r=>r.kind==='credit'), redeems = rows.filter(r=>r.kind==='redeem').sort((a,b)=>new Date(b.date)-new Date(a.date));
   const n = st=>list.filter(r=>r.status===st).length;
-  const pill = st=>`<span class="pill ${st==='rewarded'?'ok':(st==='approved'?'wait':(st==='declined'?'danger':'done'))}">${st}</span>`;
+  const pill = st=>`<span class="pill ${refPillClass(st)}">${REF_STATUS_LABEL[st]||st}</span>`;
   const acts = r=>{
     const b=(st,label,cls)=>`<button class="btn small ${cls||'secondary'}" onclick="setReferralStatus('${r.id}','${st}')">${label}</button>`;
+    if(r.status==='declined') return b('pending','Reopen');
     if(r.status==='pending') return b('approved','Approve','')+' '+b('declined','Decline');
-    if(r.status==='approved') return b('rewarded','Mark rewarded','')+' '+b('declined','Decline');
-    return b('pending','Reopen');
+    return b('declined','Decline');
   };
   return `
-    <div class="topbar"><div><h1>Referrals</h1><div class="desc">${isSCTL()?'Referrals submitted by importers, agents and staff across all terminals.':'Referrals submitted by your importers, agents and staff. Review each one, approve it, then mark it rewarded once the discount or commission is given.'}</div></div></div>
+    <div class="topbar"><div><h1>Referrals</h1><div class="desc">${isSCTL()?'Who each importer and agent referred, across all terminals, and the bonuses earned.':'Who your importers and agents referred. A bonus goes to the referrer\'s wallet when the new customer\'s job is cleared and the empty container is returned without a step down.'}</div></div></div>
+    ${(isTerminalAdmin() && !isSCTL()) ? (()=>{ const b=myBonus(); return `<div class="panel"><div class="panel-head"><h3>Referral bonus for your terminal</h3><span class="pill ${b.enabled?'ok':'wait'}">${b.enabled?'ON':'OFF'}</span></div><div class="panel-body">
+      <div class="tag-line" style="margin-bottom:8px;">${b.enabled?'Referrers earn this bonus when a referred customer\'s job at your terminal is cleared and its empty container is returned.':'The bonus is switched off. No new bonus is earned for jobs at your terminal. Money already in wallets stays and can still be used.'}</div>
+      <div class="field"><label>Bonus for a 40ft container (₦)</label><input type="number" id="rb-40" min="0" step="1" value="${b.ft40}" placeholder="Amount (₦)"></div>
+      <div class="field"><label>Bonus for a 20ft container (₦)</label><input type="number" id="rb-20" min="0" step="1" value="${b.ft20}" placeholder="Amount (₦)"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn small" onclick="saveReferralBonus()">Save amounts</button>
+        <button class="btn small ${b.enabled?'danger':'secondary'}" onclick="saveReferralBonus('${b.enabled?'off':'on'}')">${b.enabled?'Switch bonus off':'Switch bonus on'}</button></div>
+    </div></div>`; })() : ''}
     <div class="metric-row">
-      <div class="metric"><div class="num">${list.length}</div><div class="lbl">Total referrals</div></div>
-      <div class="metric"><div class="num">${n('pending')}</div><div class="lbl">Awaiting review</div></div>
-      <div class="metric"><div class="num">${n('approved')}</div><div class="lbl">Approved</div></div>
-      <div class="metric"><div class="num">${n('rewarded')}</div><div class="lbl">Rewarded</div></div>
+      <div class="metric"><div class="num">${list.length}</div><div class="lbl">People referred</div></div>
+      <div class="metric"><div class="num">${n('pending')+n('approved')}</div><div class="lbl">Waiting for a cleared job</div></div>
+      <div class="metric"><div class="num">${fmtNaira(sumAmt(credits))}</div><div class="lbl">Bonuses credited</div></div>
+      <div class="metric"><div class="num">${fmtNaira(sumAmt(redeems))}</div><div class="lbl">Wallet discounts used</div></div>
     </div>
-    <div class="panel"><div class="panel-head"><h3>All referrals</h3></div>
+    <div class="panel"><div class="panel-head"><h3>Referred importers and agents</h3></div>
       <div class="panel-body">
-        ${list.length===0 ? '<div class="tag-line">No referrals have been submitted yet.</div>' :
-          list.map(r=>`<div class="action-item" style="align-items:flex-start;gap:12px;flex-wrap:wrap;"><div class="txt" style="min-width:0;flex:1 1 240px;">
-            <b>${jobEsc(r.referredName)}</b> <span class="tag-line">${jobEsc(r.referredContact)}</span>
-            <div class="tag-line">Referred by <b>${jobEsc(r.referrerName)}</b> (${jobEsc(r.referrerRole||'')}) · ${fmtDate(r.date)}${isSCTL()&&r.terminalId?` · ${jobEsc(terminalName(r.terminalId))}`:''}</div>
+        ${list.length===0 ? '<div class="tag-line">Nobody has been referred yet.</div>' :
+          list.map(r=>{ const cr=referralCredits(r);
+            return `<div class="action-item" style="align-items:flex-start;gap:12px;flex-wrap:wrap;"><div class="txt" style="min-width:0;flex:1 1 240px;">
+            <b>${jobEsc(r.referredName)}</b> <span class="pill done" style="margin-left:4px;">${refTypeWord(r.type)}</span> <span class="tag-line">${jobEsc(r.referredContact||'')}</span>
+            <div class="tag-line">Referred by <b>${jobEsc(r.referrerName)}</b> (${jobEsc(r.referrerRole||'')}) · ${fmtDate(r.date)}${isSCTL()&&r.terminalId?` · ${jobEsc(terminalName(r.terminalId))}`:''}${r.viaLink?' · signed up with the link':''}</div>
+            <div class="tag-line">${cr.length} cleared job${cr.length===1?'':'s'}${cr.length?` · bonus ${fmtNaira(sumAmt(cr))} (${cr.map(x=>jobEsc(x.containerNumber||'')+' '+jobEsc(x.size||'')).join(', ')})`:''}</div>
             ${r.note?`<div class="tag-line">“${jobEsc(r.note)}”</div>`:''}</div>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${pill(r.status)} ${acts(r)}</div></div>`).join('')}
-      </div></div>`;
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${pill(r.status)} ${acts(r)}</div></div>`; }).join('')}
+      </div></div>
+    <div class="panel"><div class="panel-head"><h3>Wallet discounts used on jobs</h3></div>
+      <div class="panel-body">
+        ${redeems.length===0 ? '<div class="tag-line">No wallet discount has been used yet.</div>' :
+          redeems.map(x=>{ const job=byId(x.jobId); return `<div class="fin-row"><span><b>${jobEsc(x.referrerName)}</b> took ${fmtNaira(x.amount)} off <span class="mono">${jobEsc(x.containerNumber||'')}</span><span class="tag-line" style="display:block;">${fmtDate(x.date)}${job?` · <a href="#" onclick="openContainer('${job.id}');return false;">Open job</a>`:''}</span></span><span>−${fmtNaira(x.amount)}</span></div>`; }).join('')}
+      </div></div>
+    ${referralExamplesHTML(state.terminalId)}`;
 }
 async function setReferralStatus(id,status){
   const r = state.referrals.find(x=>x.id===id); if(!r) return;
@@ -2672,7 +2834,7 @@ function financeHTML(){
     return true;
   });
   const sum = f => list.reduce((s,c)=>s+f(c),0);
-  const rev = sum(c=>Number(c.financial.processingCharge)||0), exp = sum(jobExpensesOf), other = sum(jobOtherOf), net = rev-exp;
+  const rev = sum(c=>(Number(c.financial.processingCharge)||0)-walletDiscountOf(c)), exp = sum(jobExpensesOf), other = sum(jobOtherOf), net = rev-exp;
   const dutyOut = sum(c=>c.financial.dutyStatus==='paid'?0:(Number(c.financial.customsDuties)||0));
   const adding = state.finAdd;
   return `
@@ -3435,10 +3597,10 @@ function stageTimelineHTML(c){
     const end = nextEntry ? new Date(nextEntry.t).getTime() : (current && i<14 ? now : null);
     const span = end!=null ? end - new Date(first.t).getTime() : null;
     return `<div class="history-row"><div class="dot"></div><div style="flex:1;min-width:0;"><div class="t">${i+1}. ${st.code} — ${st.label}${current?' · <b>current</b>':''}</div>
-      <span class="tag-line"><b>${fmtFull(first.t)}</b>${first.user?' · by '+jobEsc(first.user):''}${first.skipped?' · jumped over':''}</span>
+      <span class="tag-line"><b>${fmtFull(first.t)}</b>${(first.user && !isCustoms())?' · by '+jobEsc(first.user):''}${first.skipped?' · jumped over':''}</span>
       ${span!=null?`<div class="tag-line">${current?'In this stage for ':'Stayed '}${fmtSpan(span)}</div>`:''}${i===14?totalHTML:''}</div></div>`;
   }).join('');
-  return `<div class="section-title">Stage timestamps — monitor delays</div><div class="tag-line" style="margin-bottom:6px;">The date and time the job reached each of the 15 stages, ${isCustoms() ? '' : 'who moved it, '}and how long it stayed.</div>${rows}`;
+  return `<div class="section-title">Stage timestamps — monitor delays</div><div class="tag-line" style="margin-bottom:6px;">The date and time the job reached each of the 15 stages${isCustoms()?'':', who moved it,'} and how long it stayed.</div>${rows}`;
 }
 function stageRailHTML(idx, plainLabels){
   return `<div class="rail-wrap"><div class="rail">${STAGES.map((s,i)=>{
@@ -3718,7 +3880,7 @@ function progressNotesHTML(c){
   const isTop = n => !n.replyTo || !all.some(p=>p.id===n.replyTo);
   const row = (n, reply) => `<div class="history-row" style="${reply?'margin-left:26px;':''}"><div class="dot"></div><div style="flex:1;min-width:0;">
       <div class="t">${fmtDateTime(n.date)}${reply?' · reply':''}</div>${jobEsc(n.text)}${n.fileId?`<div class="tag-line" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">📎 ${docEsc(n.fileName||'file')}<button class="btn small ghost" onclick="viewNoteFile('${c.id}','${n.id}')">View</button><button class="btn small secondary" onclick="downloadNoteFile('${c.id}','${n.id}')">Download</button></div>`:''}
-      <div class="tag-line">— ${jobEsc(n.by)}${n.edited?' · <i>edited</i>':''}${canAddNote(c)?` · <a href="#" onclick="startNoteReply('${c.id}',${n._i});return false;">Reply</a>`:''}${ownNote(c,n)?` · <a href="#" onclick="startNoteEdit('${c.id}',${n._i});return false;">Edit</a> · <a href="#" style="color:var(--rust);" onclick="confirmDeleteNote('${c.id}',${n._i});return false;">Delete</a>`:''}</div>
+      <div class="tag-line">— ${jobEsc(maskStaff(n.by,c))}${n.edited?' · <i>edited</i>':''}${canAddNote(c)?` · <a href="#" onclick="startNoteReply('${c.id}',${n._i});return false;">Reply</a>`:''}${ownNote(c,n)?` · <a href="#" onclick="startNoteEdit('${c.id}',${n._i});return false;">Edit</a> · <a href="#" style="color:var(--rust);" onclick="confirmDeleteNote('${c.id}',${n._i});return false;">Delete</a>`:''}</div>
       <div id="reply-box-${n._i}"></div></div></div>`;
   const sec = k => { const mine = all.filter(n=>n._aud===k);
     return mine.filter(isTop).reverse().map(n=>{ const out=[]; const walk=id=>mine.filter(r=>r.replyTo===id).forEach(r=>{ out.push(r); walk(r.id); }); walk(n.id); return row(n,false)+out.map(r=>row(r,true)).join(''); }).join(''); };
@@ -3798,7 +3960,7 @@ async function confirmStepDown(id){
   const c = byId(id);
   const comment = document.getElementById('stepdown-comment').value.trim();
   if(!comment){ toast('Please explain why this container is being stepped down.'); return; }
-  c.steppedDown = {status:true, comment, by:state.person, date:new Date().toISOString()};
+  c.steppedDown = {status:true, ever:true, comment, by:state.person, date:new Date().toISOString()};
   if(!(await saveContainers(state.containers))) return;
   await pushLog(`${c.containerNumber} stepped down by ${state.person}: ${comment}`, null, c.terminalId);
   toast(`${c.containerNumber} marked as stepped down.`);
@@ -3807,7 +3969,7 @@ async function confirmStepDown(id){
 async function reactivateContainer(id){
   const c = byId(id);
   if(!confirm('Reactivate this container and return it to the active pipeline?')) return;
-  c.steppedDown = {status:false, comment:'', by:null, date:null};
+  c.steppedDown = {status:false, ever:!!(c.steppedDown&&(c.steppedDown.ever||c.steppedDown.status)), comment:'', by:null, date:null};
   if(!(await saveContainers(state.containers))) return;
   await pushLog(`${c.containerNumber} reactivated by ${state.person}`, null, c.terminalId);
   toast(`${c.containerNumber} reactivated.`);
@@ -3974,7 +4136,7 @@ function openContainer(id){
   const html = `
     <div class="modal-head">
       <div>
-        <div class="tag-line mono" style="margin-bottom:4px;">${c.billOfLading} · ${c.size} · ${c.item} · ${terminalName(c.terminalId)}${(!isCustoms()&&(c.eta||c.arrivedDate))?' · '+etaHTML(c):''}</div>
+        <div class="tag-line mono" style="margin-bottom:4px;">${c.billOfLading} · ${c.size}${isCustoms()?'':' · '+c.item} · ${terminalName(c.terminalId)}${(!isCustoms()&&(c.eta||c.arrivedDate))?' · '+etaHTML(c):''}</div>
         ${arrivalButtonHTML(c)}
         <h2 class="mono" style="font-size:22px;">${c.containerNumber}</h2>
         <div class="tag-line">${hidePartyNames()?'':ownerAgentLabel(c)+' &nbsp;·&nbsp; '}Destination: ${c.destination}</div>
@@ -4019,7 +4181,7 @@ function openContainer(id){
       <div class="kv"><b>Driver ID / license</b><span class="mono">${c.transporter.driverIdNumber||'—'}</span></div>
       <div class="tag-line" style="margin-top:2px;">Recorded by ${c.transporter.by} on ${fmtDate(c.transporter.date)}</div>
       ` : `<div class="tag-line">No transporter/driver recorded yet.</div>`}
-      ${(c.transportHistory||[]).length ? `
+      ${(!isCustoms() && (c.transportHistory||[]).length) ? `
       <div class="section-title" style="font-size:12px;margin-top:10px;">Handover history</div>
       ${c.transportHistory.slice().reverse().map(h=>`
         <div class="history-row"><div class="dot"></div><div><div class="t">${fmtDateTime(h.handoverDate)}</div>
@@ -4120,7 +4282,7 @@ function openContainer(id){
         <div style="display:flex; gap:8px;"><input type="text" id="delivery-loc" value="${jobEsc(c.deliveryLocation||'')}" placeholder="Enter delivery address"><button class="btn small secondary" onclick="saveDeliveryLocation('${c.id}')">Save</button></div>
         ${!c.deliveryLocation && c.destination ? `<div class="tag-line" style="margin-top:6px;">Destination registered with this job: <b>${jobEsc(c.destination)}</b>. The full delivery address has not been entered yet.</div>` : ''}` :
         (c.deliveryLocation ? `<div class="tag-line">${jobEsc(c.deliveryLocation)}</div>`
-          : `<div class="tag-line">${c.destination ? 'Destination registered with this job: <b>'+jobEsc(c.destination)+'</b>. The full delivery address has not been entered yet by the importer or agent.' : 'No delivery address has been entered yet.'}</div>`)}`}
+          : `<div class="tag-line">${c.destination ? 'Destination registered with this job: <b>'+jobEsc(c.destination)+'</b>.'+(isCustoms()?'':' The full delivery address has not been entered yet by the importer or agent.') : 'No delivery address has been entered yet.'}</div>`)}`}
 
       ${isSCTL()?'':`<div class="section-title">Progress notes</div>
       ${progressNotesHTML(c)}`}
@@ -4162,6 +4324,7 @@ function openContainer(id){
         <div>
           ${isCustoms()?'':(fullFin?'<div class="section-title">Financial reconciliation</div>':'<div class="section-title">Processing charge</div>')}
           ${isCustoms()?'':(fullFin?(canFinEdit ? financeEditRowsHTML(c) : financeReadRowsHTML(c)) : `<div class="fin-row" style="font-weight:700;"><span>Processing charge</span><span>${fmtNaira(financialTotalOf(c,0))}</span></div>`)}
+          ${(!isCustoms() && walletDiscountOf(c)>0 && !isSCTL()) ? `<div class="fin-row" style="color:#1B6B3A;"><span>Referral wallet discount (used by the client)</span><span>−${fmtNaira(walletDiscountOf(c))}</span></div>${(fullFin&&!canFinEdit) || !fullFin ? `<div class="fin-row" style="font-weight:700;"><span>Processing charge to pay</span><span>${fmtNaira(Math.max((Number(c.financial&&c.financial.processingCharge)||0)-walletDiscountOf(c),0))}</span></div>`:''}`:''}
 
           ${canFinEdit ? `
           <div class="section-title">Duty payment</div>
@@ -4434,7 +4597,7 @@ function listFilter(kind){
       || (kind==='progress' && st<13 && !stepped)
       || (kind==='pipeline' && st<14 && !stepped)
       || ((kind==='cpc'||kind==='terminal') && sg===kind)
-      || (kind.indexOf('code:')===0 && STAGES[st] && STAGES[st].code===kind.slice(5));
+      || (kind.indexOf('code:')===0 && (r.dataset.codes ? r.dataset.codes.split(',').indexOf(kind.slice(5))>=0 : (STAGES[st] && STAGES[st].code===kind.slice(5))));
     r.style.display = show ? '' : 'none';
     if(show && kind!=='all'){ r.classList.remove('dash-hit'); void r.offsetWidth; r.classList.add('dash-hit'); }
   });
@@ -4495,7 +4658,7 @@ function monthKey(c){ const d=new Date(c.createdAt||0); return (isNaN(d)||!c.cre
 function deliveredOn(c){ if(c.deliveredDate) return c.deliveredDate; const h=(c.history||[]).filter(x=>x.stage>=13&&x.t).sort((a,b)=>new Date(a.t)-new Date(b.t))[0]; return h?h.t:null; }
 function deliveredKey(c){ const t=deliveredOn(c); if(!t) return null; const d=new Date(t); return isNaN(d)?null:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 function monthLabel(k){ if(k==='0000-00') return 'Undated'; const p=k.split('-'); return new Date(Number(p[0]),Number(p[1])-1,1).toLocaleDateString('en-GB',{month:'long',year:'numeric'}); }
-function finTotals(list){ const rev=list.reduce((s,c)=>s+(Number(c.financial.processingCharge)||0),0), exp=list.reduce((s,c)=>s+jobExpensesOf(c),0), other=list.reduce((s,c)=>s+jobOtherOf(c),0); return {n:list.length,rev,exp,other,net:rev-exp}; }
+function finTotals(list){ const rev=list.reduce((s,c)=>s+(Number(c.financial.processingCharge)||0)-walletDiscountOf(c),0), exp=list.reduce((s,c)=>s+jobExpensesOf(c),0), other=list.reduce((s,c)=>s+jobOtherOf(c),0); return {n:list.length,rev,exp,other,net:rev-exp}; }
 function isPaidJob(c){ return (c.invoices||[]).some(i=>i.paymentStatus==='paid'); }
 function finAnnualHTML(all0){
   const list = all0.filter(c=>deliveredKey(c));
@@ -4731,7 +4894,7 @@ function docRowHTML(c, d, i, ctx){
   const rejected = !!d.rejected;
   const replaced = isReplaced(c, d);
   const mine = d.uploadedBy===state.person;
-  const who = d.onBehalfOf ? `${docEsc(d.uploadedBy)} (BILBT staff), on behalf of ${docEsc(d.onBehalfOf)}` : docEsc(d.uploadedBy);
+  const who = isCustoms() ? docEsc(maskStaff(d.uploadedBy,c)) : (d.onBehalfOf ? `${docEsc(d.uploadedBy)} (BILBT staff), on behalf of ${docEsc(d.onBehalfOf)}` : docEsc(d.uploadedBy));
   let pill = '';
   if(rejected) pill = `<span class="pill stepped" style="margin-left:6px;">Rejected</span>`;
   else if(d.replaces) pill = `<span class="pill ok" style="margin-left:6px;">Corrected upload</span>`;
@@ -4848,7 +5011,7 @@ function openEditDoc(cid, i){
   showModalHTML(`<div class="modal-head"><div><div class="tag-line">Correct document information</div><h2 class="mono" style="font-size:18px;">${jobEsc(c.containerNumber)}</h2></div><button class="btn ghost" onclick="openContainer('${cid}')">✕</button></div>
     <div class="modal-body">
       <div class="field"><label>Document name</label><input id="ed-name" value="${jobEsc(d.name)}"></div>
-      <div class="field"><label>Document type</label><select id="ed-type">${DOC_TYPES.map(t=>`<option ${t===d.type?'selected':''}>${jobEsc(t)}</option>`).join('')}</select></div>
+      <div class="field"><label>Document type</label><select id="ed-type">${Array.from(new Set(DOC_TYPES.concat(d.type?[d.type]:[]))).filter(t=>t!=='Other').concat('Other').map(t=>`<option ${t===d.type?'selected':''}>${jobEsc(t)}</option>`).join('')}</select></div>
       <div style="display:flex;gap:8px;margin-top:12px;"><button class="btn" onclick="saveEditDoc('${cid}',${i})">Save</button><button class="btn secondary" onclick="openContainer('${cid}')">Cancel</button></div>
     </div>`);
 }
@@ -5076,6 +5239,38 @@ function downloadFullBackup(){
 }
 
 /* ========================= CUSTOMS OFFICER ========================= */
+/* Customs see transire / letter numbers, never the cargo. A letter opens to the containers under it. */
+function customsLettersHTML(list, opts){
+  opts = opts || {};
+  if(list.length===0) return `<div class="empty-state"><div class="glyph">// //</div>No transire letters to show.</div>`;
+  const groups = {};
+  list.forEach(c=>{ const k=c.transferLetterNumber||''; (groups[k]=groups[k]||[]).push(c); });
+  const keys = Object.keys(groups).sort((a,b)=> a===''?1 : (b===''?-1 : a.localeCompare(b)));
+  return keys.map(k=>{
+    const g = groups[k], alerts = g.reduce((n,c)=>n+myAlerts(c).filter(a=>a.status==='active').length,0);
+    const codes = Array.from(new Set(g.map(c=>STAGES[c.stageIdx].code)));
+    const labels = Array.from(new Set(g.map(c=>STAGES[c.stageIdx].label)));
+    const minStage = Math.min.apply(null, g.map(c=>c.stageIdx));
+    const tnames = Array.from(new Set(g.map(c=>terminalName(c.terminalId))));
+    return `<div class="job-row letter-row" data-letter="${jobEsc(k)}" data-cnum="${jobEsc(g.map(c=>c.containerNumber.toLowerCase()).join(' '))}" data-bol="${jobEsc(g.map(c=>(c.billOfLading||'').toLowerCase()).join(' '))}" data-alert="${alerts?1:0}" data-dup="0" data-stage="${minStage}" data-codes="${codes.join(',')}" data-stagegroup="${stageGroup(g[0])}" onclick="openLetterGroup(this.dataset.letter,'${opts.scope||'mp'}')">
+      <div class="cnum">${k?jobEsc(k):'No transire yet'}</div>
+      <div><div>${g.length} container${g.length===1?'':'s'}</div><div class="bol">Click to see the containers</div></div>
+      <div class="stage-lbl">${jobEsc(labels.length>2? labels.slice(0,2).join(', ')+' +'+(labels.length-2) : labels.join(', '))}</div>
+      <div class="owner">${opts.showTerminal ? jobEsc(tnames.join(', ')) : ''}</div>
+      <div>${alerts?`<span class="flag">${alerts} alert${alerts===1?'':'s'}</span>`:'<span class="pill ok">In progress</span>'}</div>
+    </div>`;
+  }).join('');
+}
+function openLetterGroup(key, scope){
+  let items;
+  if(key) items = state.containers.filter(c=>c.transferLetterNumber===key);
+  else if(scope==='mp') items = state.containers.filter(c=>!c.transferLetterNumber && c.stageIdx<=MOTHERPORT_MAX_IDX && !c.steppedDown.status);
+  else items = state.containers.filter(c=>!c.transferLetterNumber && c.terminalId===scope);
+  showModalHTML(`
+    <div class="modal-head"><div><h2 style="font-size:18px;">${key?('Transire '+jobEsc(key)):'No transire letter yet'}</h2><div class="tag-line">${items.length} container${items.length===1?'':'s'} under this letter</div></div>
+      <button class="btn ghost" onclick="closeModal()">✕</button></div>
+    <div class="modal-body" style="padding-top:0;">${jobListHTML(items,{showTerminal:true,showReturn:true})}</div>`);
+}
 function customsMotherportHTML(){
   const list = state.containers.filter(c=>c.stageIdx<=MOTHERPORT_MAX_IDX && !c.steppedDown.status);
   const byStage = {};
@@ -5088,9 +5283,9 @@ function customsMotherportHTML(){
       <div class="metric metric-link" role="button" tabindex="0" onclick="listFilter('code:MPT-LOAD')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();listFilter('code:MPT-LOAD')}"><div class="num">${byStage['MPT-LOAD']||0}</div><div class="lbl">Loading at MPT</div></div>
       <div class="metric metric-link" role="button" tabindex="0" onclick="listFilter('code:MPT-EXIT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();listFilter('code:MPT-EXIT')}"><div class="num">${byStage['MPT-EXIT']||0}</div><div class="lbl">Exiting Mother Port</div></div>
     </div>
-    <div class="panel"><div class="panel-head"><h3>All Mother Port jobs</h3>
-      <div class="toolbar"><input type="text" id="job-search" placeholder="Search container, BOL…" oninput="filterJobRows(this.value)"></div></div>
-      <div class="panel-body" style="padding:0 18px;" id="job-list">${jobListHTML(list, {showTerminal:true})}</div></div>`;
+    <div class="panel"><div class="panel-head"><h3>Transire / letter numbers</h3>
+      <div class="toolbar"><input type="text" id="job-search" placeholder="Search transire, container, BOL…" oninput="filterJobRows(this.value)"></div></div>
+      <div class="panel-body" style="padding:0 18px;" id="job-list">${customsLettersHTML(list, {showTerminal:true, scope:'mp'})}</div></div>`;
 }
 function filterTerminalRows(q){
   q=(q||'').toLowerCase();
@@ -5116,7 +5311,7 @@ function customsDirectoryHTML(){
       </div></div>
     ${selected ? `
     <div class="panel"><div class="panel-head"><h3>${selected.name} — all job movements</h3></div>
-      <div class="panel-body" style="padding:0 18px;">${jobListHTML(list,{showReturn:true})}</div></div>` : ''}`;
+      <div class="panel-body" style="padding:0 18px;">${isCustoms()?customsLettersHTML(list,{scope:selected.id}):jobListHTML(list,{showReturn:true})}</div></div>` : ''}`;
 }
 function customsSearchHTML(){
   return `

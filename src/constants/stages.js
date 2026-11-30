@@ -5,7 +5,7 @@ const DEFAULT_DEPT_STAGE_ACCESS = {
   Documentation: ALL_STAGES, DTI: ALL_STAGES, 'Field Staff': ALL_STAGES,
   Operations: [9, 10, 11, 12], Transport: [13, 14], Accountant: []
 };
-const DERIVED_CONTAINER_KEYS = new Set(['duplicateFlag']); // computed by the app on load, not real edits
+const DERIVED_CONTAINER_KEYS = new Set(['duplicateFlag', 'walletDiscount']) // computed by the app on load, not real edits
 
 if (!FEN_BOL_DEPTS.includes('Accountant')) FEN_BOL_DEPTS.push('Accountant');
 DEFAULT_DEPT_STAGE_ACCESS.Accountant = DEFAULT_DEPT_STAGE_ACCESS.Documentation;

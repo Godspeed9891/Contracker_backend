@@ -11,6 +11,7 @@ const { writeUsers } = require('./storageWrite/users');
 const { writeContainers } = require('./storageWrite/containers');
 const { writeLogLike } = require('./storageWrite/logs');
 const { refuse } = require('./storageWrite/refuse');
+const { settleBonuses } = require('./referralWallet.service');
 
 // 'platform-settings' and 'terminals' are readable without signing in: the login screen needs branding, and the
 // registration form needs the list of bonded terminals before anyone has a session.
@@ -75,8 +76,11 @@ async function writeKey(key, user, body) {
   const out = await write({ key, user, body, parsed });
   if (out.response) return out.response;
 
-  await kvSet(key, out.parsed);
-  return { status: 200, body: { ok: true, versions: out.versions || {} }, changed: [key] };
+await kvSet(key, out.parsed);
+const changed = [key];
+if (out.after) { const r = await out.after(); if (r && r.status !== 200) return { status: r.status, body: r.body }; if (r && r.changed) r.changed.forEach(k => { if (!changed.includes(k)) changed.push(k); }); }
+if ((key === 'containers' || key === 'referrals') && await settleBonuses(key === 'containers' ? out.parsed : (await kvGet('containers')) || [])) changed.push('referrals', 'containers');
+return { status: 200, body: { ok: true, versions: out.versions || {} }, changed };
 }
 
 module.exports = { readKey, writeKey };

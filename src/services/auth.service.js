@@ -11,6 +11,7 @@ const { signToken } = require('../utils/token');
 const { isSctl, isTerminalAdmin } = require('../policies/role.policy');
 const { emailIsVerified } = require('./otp.service');
 const { storeIdPhoto, removeStoredFile } = require('./file.service');
+const { applyReferralCode } = require('./referralWallet.service');
 
 const SELF_REGISTER_ROLES = ['importer', 'agent', 'admin', 'customs'];
 const RESTORABLE_ROLES = ['importer', 'agent', 'admin', 'customs', 'sctl'];
@@ -113,6 +114,7 @@ async function register(body) {
         isNewTerminalAdmin: !!newTerminal, verifiedBy: null, verifiedDate: null
       };
       delete clean.idImage;
+      if (profile.usedReferralCode) await applyReferralCode(client, users, clean, profile.usedReferralCode);
       if (idFileId) clean.idFileId = idFileId;
       users.push(clean);
       await kvUpsert(client, 'users', users);
@@ -125,7 +127,7 @@ async function register(body) {
     console.error('register failed:', e);
     return fail(500, 'Could not save your registration. Please try again.');
   }
-  return ok(null, terminalsChanged ? ['users', 'terminals'] : ['users']);
+    return ok(null, terminalsChanged ? ['users', 'terminals', 'referrals'] : ['users', 'referrals'])
 }
 
 async function login(body) {

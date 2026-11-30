@@ -12,13 +12,12 @@ function invoicesFor(user, profile, c) {
   return [];
 }
 
-const CUSTOMS_ALERT_TYPES = ['DC Revenue', 'DC Valuation', 'T&T'];   // the only alerts a customs officer sees
 const TRANSPORT_DOC_TYPES = ['Interchange', 'Other'];                // the only documents transport staff see (plus their own uploads)
 const isTransport = user => !!user && user.role === 'admin' && user.department === 'Transport';
 const hideParties = user => !!user && (user.role === 'customs' || user.role === 'sctl');   // they do not see who owns a job or clears it
 function alertVisible(user, a) {
   if (isTransport(user)) return false;                                 // transport staff do not see alerts
-  if (user && user.role === 'customs') return !!a && CUSTOMS_ALERT_TYPES.includes(a.type);
+if (user && user.role === 'customs') return false;
   return true;
 }
 function docVisible(user, profile, d) {
@@ -41,6 +40,9 @@ function customsJob(c, profile) {
   for (const k of ['history', 'documents', 'alerts']) if (Array.isArray(out[k])) out[k] = out[k].map(blankNames);
   if (out.steppedDown) out.steppedDown = blankNames(out.steppedDown);
   if (out.arrivedBy) out.arrivedBy = '';
+  out.item = '';
+if ('sonRemitaRef' in out) out.sonRemitaRef = null;
+delete out.walletDiscount;
   if (out.transporter) out.transporter = null;                     // haulage company and driver details are not for customs
   if (Array.isArray(out.transportHistory) && out.transportHistory.length) out.transportHistory = [];
   const me = profile && profile.name;

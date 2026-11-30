@@ -2,7 +2,7 @@ const { deepEqual, looseEqual } = require("../utils/compare");
 const { isSctl, isTerminalAdmin } = require("./role.policy");
 
 const USER_DEFAULTS = { stationedAt: "BILBT Main Yard", status: "active" };
-const SERVER_OWNED_USER_KEYS = new Set(["lastLoginDate", "lastLoginDevice"]); // written by the server at sign-in; a screen's copy may be a little stale
+const SERVER_OWNED_USER_KEYS = new Set(["lastLoginDate", "lastLoginDevice", "usedReferralCode"]) // written by the server at sign-in; a screen's copy may be a little stale
 function sameUserRecord(a, b) {
   if (deepEqual(a, b)) return true;
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
