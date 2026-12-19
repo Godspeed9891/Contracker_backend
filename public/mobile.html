@@ -340,6 +340,9 @@
 @media (max-width:700px){
   #dash-jobs .toolbar #job-search, #fin-search, #sj-q{ order:-1; font-size:16px !important; }
 }
+
+.tasks-scroll.open{max-height:min(380px,55vh);overflow-y:auto;overscroll-behavior:contain;padding-right:6px;margin-right:-6px;scrollbar-width:thin;}
+#tasks-more{margin-top:10px;}
 </style>
 <style id="ui-v2">
 /* ============================================================
@@ -2794,7 +2797,7 @@ function adminDashboardHTML(){
     ${tasks.length ? `
     <div class="panel inbox-panel">
       <div class="panel-head"><h3>⚠ Pending tasks for ${state.department}</h3><span class="tag-line">${tasks.length} outstanding${state.department==='Admin'?' · all departments':''}</span></div>
-      <div class="panel-body">${tasks.map((t,i)=>`<div class="inbox-row task-row${i>=8?' task-extra':''}" ${i>=8&&!window.__tasksOpen?'hidden':''}><span>${state.department==='Admin'?`<span class="dept-chip">${t.dept}</span>`:''}${t.text}</span><button class="btn small secondary" onclick="${t.id?`openContainer('${t.id}')`:`switchTab('${t.tab}')`}">Open</button></div>`).join('')}
+      <div class="panel-body"><div class="tasks-scroll${window.__tasksOpen?' open':''}" id="tasks-scroll">${tasks.map((t,i)=>`<div class="inbox-row task-row${i>=8?' task-extra':''}" ${i>=8&&!window.__tasksOpen?'hidden':''}><span>${state.department==='Admin'?`<span class="dept-chip">${t.dept}</span>`:''}${t.text}</span><button class="btn small secondary" onclick="${t.id?`openContainer('${t.id}')`:`switchTab('${t.tab}')`}">Open</button></div>`).join('')}</div>
       ${tasks.length>8?`<button class="btn small secondary" id="tasks-more" onclick="toggleTasks()">${window.__tasksOpen?'Show fewer':`+ ${tasks.length-8} more…`}</button>`:''}</div>
     </div>` : ''}
 
@@ -2815,6 +2818,7 @@ function adminDashboardHTML(){
 }
 function toggleTasks(){
   window.__tasksOpen = !window.__tasksOpen;
+  const sc=document.getElementById('tasks-scroll'); if(sc){ sc.classList.toggle('open',window.__tasksOpen); if(!window.__tasksOpen) sc.scrollTop=0; }
   document.querySelectorAll('.task-extra').forEach(e=>{ e.hidden=!window.__tasksOpen; });
   const b=document.getElementById('tasks-more'); const n=document.querySelectorAll('.task-extra').length;
   if(b) b.textContent = window.__tasksOpen ? 'Show fewer' : '+ '+n+' more…';
