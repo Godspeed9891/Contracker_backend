@@ -129,6 +129,23 @@
   .job-row .owner{font-size:11.5px;color:var(--ink-soft);}
   .job-row.letter-row{grid-template-columns:minmax(200px,1.3fr) 1fr 1.5fr 1.4fr 100px;}
   .job-row.letter-row .cnum{overflow-wrap:anywhere;}
+  /* handover inbox */
+  .ib-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .ib-group{border:1px solid rgba(128,128,128,.25);border-radius:14px;margin:0 0 12px;overflow:hidden;}
+  .ib-ghead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:rgba(128,128,128,.09);flex-wrap:wrap;}
+  .ib-gt{display:flex;align-items:center;gap:8px;}
+  .ib-ga{display:flex;gap:6px;align-items:center;}
+  .ib-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px dashed rgba(128,128,128,.28);max-height:160px;overflow:hidden;transition:opacity .2s ease,transform .24s ease,max-height .26s ease .02s,padding .26s ease .02s;}
+  .ib-row.ib-out{opacity:0;transform:translateX(26px);max-height:0;padding-top:0;padding-bottom:0;border-top-width:0;pointer-events:none;}
+  .ib-msg{flex:1;min-width:0;font-size:12.5px;cursor:pointer;line-height:1.4;}
+  .ib-chk{width:18px;height:18px;flex:none;accent-color:#E0A800;cursor:pointer;}
+  .ib-done{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:999px;padding:8px 14px;min-height:38px;font:inherit;font-weight:700;font-size:12px;cursor:pointer;background:#FFC400;color:#1A1A1A;transition:transform .12s ease,background .18s ease,color .18s ease;-webkit-tap-highlight-color:transparent;}
+  .ib-done svg{width:14px;height:14px;}
+  .ib-done:active{transform:scale(.93);}
+  .ib-done.ok{background:#2E9E5B;color:#fff;}
+  .ib-selbar{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;margin:0 0 10px;border-radius:12px;background:#FFF3C2;color:#1A1A1A;font-size:12.5px;box-shadow:0 4px 14px rgba(0,0,0,.12);}
+  .ib-toast{display:flex;align-items:center;gap:14px;}
+  .ib-toast button{border:0;background:transparent;color:#FFC400;font:inherit;font-weight:700;cursor:pointer;padding:2px 4px;}
   @media (max-width:700px){ .job-row{grid-template-columns:1fr;gap:4px;} }
   .flag{display:inline-flex;align-items:center;gap:5px;background:var(--rust-soft);color:var(--stamp);border:1px solid #E3B3AC;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:20px;text-transform:uppercase;letter-spacing:.4px;}
   .flag::before{content:"●";font-size:8px;}
@@ -318,6 +335,11 @@
   .pw-wrap{position:relative;display:block;}
   .pw-wrap input{padding-right:62px !important;}
   .pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--ink);font:600 12px inherit;font-family:inherit;cursor:pointer;padding:6px 8px;}
+
+/* Phone: keep the container search at the top of the list and always reachable */
+@media (max-width:700px){
+  #dash-jobs .toolbar #job-search, #fin-search, #sj-q{ order:-1; font-size:16px !important; }
+}
 </style>
 <style id="ui-v2">
 /* ============================================================
@@ -2777,15 +2799,7 @@ function adminDashboardHTML(){
     </div>` : ''}
 
     <div id="dash-inbox"></div>
-    ${state.department ? `
-    <div class="panel inbox-panel">
-      <div class="panel-head"><h3>${state.department==='Admin'?'All departments — handover inbox':state.department+' department inbox'}</h3><span class="tag-line">${inbox.length} item(s) waiting</span></div>
-      <div class="panel-body">
-        ${inbox.length===0 ? `<div class="tag-line">Nothing waiting right now.</div>` :
-          inbox.map(l=>`<div class="inbox-row"><span>${l.dept?`<span class="dept-chip">${l.dept}</span>`:''}${l.msg}<div class="tag-line">${fmtDateTime(l.t)}</div></span>
-            <button class="btn small secondary" onclick="ackLog('${l.id}')">Mark handled</button></div>`).join('')}
-      </div>
-    </div>` : ''}
+    ${state.department ? `<div class="panel inbox-panel" id="inbox-panel">${inboxInnerHTML()}</div>` : ''}
 
     <div class="panel" id="dash-jobs">
       <div class="panel-head"><h3>Active jobs</h3>
@@ -2806,14 +2820,103 @@ function toggleTasks(){
   if(b) b.textContent = window.__tasksOpen ? 'Show fewer' : '+ '+n+' more…';
 }
 function dashJump(id){ const el=document.getElementById(id); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); }
-async function ackLog(id){
-  const l = state.log.find(x=>x.id===id);
-  const key = state.department==='Admin' ? 'Admin' : state.department;
-  if(l && !l.ack.includes(key)) l.ack.push(key);
-  await saveLog();
-  toast('Marked handled.');
-  renderApp();
+/* ===== Handover inbox: grouped by job, open-the-job, bulk actions, instant "handled" with undo ===== */
+let _ackQueue = new Set(), _ackTimer = null, _ackBusy = false, _ackUndoEl = null;
+window.__inboxSel = window.__inboxSel || new Set();
+function _inboxKey(){ return state.department==='Admin' ? 'Admin' : state.department; }
+function currentInbox(){
+  if(!isStaff() || !state.department) return [];
+  const key = _inboxKey();
+  return state.log.filter(l=>l.terminalId===state.terminalId && l.dept && (key==='Admin' || l.dept===key) && !l.ack.includes(key));
 }
+function inboxJob(l){
+  const m = String(l.msg||'').toUpperCase();
+  const all = (state.containers||[]).concat(state.archived||[]);
+  return all.find(c=>c.containerNumber && m.includes(String(c.containerNumber).toUpperCase())) || null;
+}
+function inboxGroups(items){
+  const map = new Map();
+  items.forEach(l=>{ const c = inboxJob(l), k = c ? c.id : '_other'; if(!map.has(k)) map.set(k,{key:k,job:c,items:[]}); map.get(k).items.push(l); });
+  const arr = Array.from(map.values());
+  arr.forEach(g=>g.items.sort((a,b)=>String(b.t).localeCompare(String(a.t))));
+  arr.sort((a,b)=> a.key==='_other' ? 1 : (b.key==='_other' ? -1 : String(b.items[0].t).localeCompare(String(a.items[0].t))));
+  return arr;
+}
+const _CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function inboxInnerHTML(){
+  const items = currentInbox(), sel = window.__inboxSel;
+  Array.from(sel).forEach(id=>{ if(!items.some(l=>l.id===id)) sel.delete(id); });
+  const groups = inboxGroups(items);
+  const title = state.department==='Admin' ? 'All departments — handover inbox' : state.department+' department inbox';
+  return `
+    <div class="panel-head"><h3>${title}</h3>
+      <div class="ib-actions"><span class="tag-line">${items.length} item(s) waiting</span>${items.length>1?`<button class="btn small secondary" onclick="ackAll()">Mark all handled</button>`:''}</div></div>
+    <div class="panel-body">
+      ${sel.size ? `<div class="ib-selbar"><span><b>${sel.size}</b> selected</span><span class="ib-ga"><button class="btn small" onclick="ackSelected()">Mark selected handled</button><button class="btn small secondary" onclick="inboxClearSel()">Clear</button></span></div>` : ''}
+      ${items.length===0 ? `<div class="tag-line ack-empty">Nothing waiting right now.</div>` : groups.map(g=>`
+        <div class="ib-group">
+          <div class="ib-ghead">
+            <div class="ib-gt">${g.job ? `<b class="mono">${jobEsc(g.job.containerNumber)}</b>` : `<b>Other updates</b>`}<span class="tag-line">${g.items.length} item${g.items.length===1?'':'s'}</span></div>
+            <div class="ib-ga">${g.job ? `<button class="btn small secondary" onclick="openContainer('${jobEsc(g.job.id)}')">Open job</button>` : ''}<button class="btn small" onclick="ackGroup('${jobEsc(g.key)}')">Mark all</button></div>
+          </div>
+          ${g.items.map(l=>`
+          <div class="ib-row" data-id="${jobEsc(l.id)}">
+            <input type="checkbox" class="ib-chk" aria-label="Select" ${sel.has(l.id)?'checked':''} onchange="inboxToggle('${jobEsc(l.id)}',this.checked)">
+            <div class="ib-msg" ${g.job?`onclick="openContainer('${jobEsc(g.job.id)}')" title="Open this job"`:''}>${l.dept?`<span class="dept-chip">${jobEsc(l.dept)}</span>`:''}${jobEsc(l.msg)}<div class="tag-line">${fmtDateTime(l.t)}</div></div>
+            <button class="ib-done" aria-label="Mark handled" onclick="ackLog('${jobEsc(l.id)}', this)">${_CHECK_SVG}<span>Handled</span></button>
+          </div>`).join('')}
+        </div>`).join('')}
+    </div>`;
+}
+function inboxRerender(){ const p = document.getElementById('inbox-panel'); if(p) p.innerHTML = inboxInnerHTML(); _ackBadge(); }
+function _ackBadge(){
+  try{ const n = myInboxCount(); document.querySelectorAll('.nav-item .nav-badge').forEach(b=>{ if(n>0) b.textContent=n; else b.remove(); }); }catch(_){}
+}
+function inboxToggle(id, on){ if(on) window.__inboxSel.add(id); else window.__inboxSel.delete(id); inboxRerender(); }
+function inboxClearSel(){ window.__inboxSel.clear(); inboxRerender(); }
+function _ackUndoToast(ids){
+  const wrap = document.getElementById('toast-wrap'); if(!wrap) return;
+  if(_ackUndoEl){ _ackUndoEl.remove(); _ackUndoEl = null; }
+  const el = document.createElement('div'); el.className = 'toast ib-toast';
+  el.innerHTML = '<span>Marked '+ids.length+' handled</span><button type="button">Undo</button>';
+  el.querySelector('button').onclick = ()=>{
+    if(!ids.every(id=>_ackQueue.has(id))){ el.remove(); return; }      // already saved: the server keeps handled items
+    const key = _inboxKey();
+    ids.forEach(id=>{ const l = state.log.find(x=>x.id===id); if(l) l.ack = l.ack.filter(k=>k!==key); _ackQueue.delete(id); });
+    if(_ackQueue.size===0) clearTimeout(_ackTimer);
+    el.remove(); _ackUndoEl = null; inboxRerender();
+  };
+  wrap.appendChild(el); _ackUndoEl = el;
+  setTimeout(()=>{ if(_ackUndoEl===el){ el.style.opacity='0'; el.style.transition='opacity .25s'; setTimeout(()=>{ el.remove(); if(_ackUndoEl===el) _ackUndoEl=null; },260); } }, 3200);
+}
+async function _ackFlush(){
+  clearTimeout(_ackTimer);
+  if(_ackBusy || _ackQueue.size===0) return;
+  _ackBusy = true;
+  _ackQueue.clear();
+  const ok = await saveLog();        // on failure the page shows the "Not saved" banner and reloads the real state
+  _ackBusy = false;
+  if(!ok){ renderApp(); return; }
+  if(_ackQueue.size) _ackFlush();
+}
+function ackIds(ids){
+  const key = _inboxKey(), done = [];
+  ids.forEach(id=>{ const l = state.log.find(x=>x.id===id); if(l && !l.ack.includes(key)){ l.ack.push(key); done.push(id); window.__inboxSel.delete(id); } });
+  if(!done.length) return;
+  done.forEach(id=>_ackQueue.add(id));
+  try{ navigator.vibrate && navigator.vibrate(12); }catch(_){}
+  document.querySelectorAll('.ib-row').forEach(r=>{ if(done.includes(r.dataset.id)){ r.classList.add('ib-out'); const b = r.querySelector('.ib-done'); if(b){ b.disabled = true; b.classList.add('ok'); } } });
+  setTimeout(inboxRerender, 260);
+  _ackBadge();
+  _ackUndoToast(done);
+  clearTimeout(_ackTimer); _ackTimer = setTimeout(_ackFlush, 3200);   // saved after the undo window; quick taps share one save
+}
+function ackLog(id){ ackIds([id]); }
+function ackGroup(key){ const g = inboxGroups(currentInbox()).find(x=>x.key===key); if(g) ackIds(g.items.map(l=>l.id)); }
+function ackAll(){ ackIds(currentInbox().map(l=>l.id)); }
+function ackSelected(){ ackIds(Array.from(window.__inboxSel)); }
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) _ackFlush(); });
+window.addEventListener('pagehide', ()=>{ _ackFlush(); });
 
 /* ========================= FIRST ENTRY NOTE ========================= */
 function fenHTML(){
