@@ -57,6 +57,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/storage', storageRoutes);
 app.use('/api/files', filesRoutes);
 app.use('/api', systemRoutes);
+app.use('/api/report', require('./routes/report.routes'));
 
 app.use(errorHandler);
 
