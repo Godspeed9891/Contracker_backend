@@ -652,6 +652,7 @@ select:focus, input:focus, textarea:focus{outline:none;border-color:var(--ink);b
     <div class="sidebar-foot">
       <div class="who" id="who-box"></div>
       <button class="btn ghost" style="color:#CFC9B4;padding-left:0;margin-top:8px;" onclick="openProfile(state.userId)">Edit profile</button>
+      <button class="btn ghost" style="color:#CFC9B4;padding-left:0;" onclick="openReportProblem()">Report a problem</button>
       <button class="btn ghost" style="color:#CFC9B4;padding-left:0;" onclick="logout()">Sign out</button>
     </div>
   </div>
@@ -1985,6 +1986,50 @@ async function saveProfile(){
   if(state.userId===u.id){ state.person=u.name; renderApp(); } else renderTab();
 }
 function closeModal(){ document.getElementById('modal-bg').classList.remove('open'); }
+/* ===== Report a problem: sends a short note plus safe technical details to the developer ===== */
+window.__recentErrors = window.__recentErrors || [];
+(function(){
+  function keep(m){ try{ const a=window.__recentErrors; a.push({t:new Date().toISOString(), m:String(m||'').slice(0,200)}); if(a.length>5) a.shift(); }catch(e){} }
+  window.addEventListener('error', function(ev){ keep(ev && ev.message); });
+  window.addEventListener('unhandledrejection', function(ev){ keep(ev && ev.reason && (ev.reason.message||ev.reason)); });
+})();
+function openReportProblem(){
+  showModalHTML(`
+    <div class="modal-head"><div><div class="tag-line">Tech support</div><h2 style="font-size:18px;">Report a problem</h2></div>
+      <button class="btn ghost" onclick="closeModal()">Close</button></div>
+    <div class="modal-body">
+      <div class="field"><label>What kind of problem?</label>
+        <select id="rp-cat"><option>I can’t save or update something</option><option>I can’t upload a file</option><option>Something shows wrongly</option><option>The page is slow or not loading</option><option>I can’t see what I should see</option><option>Other</option></select></div>
+      <div class="field"><label>What happened? <span class="tag-line">(which job or screen, and what you expected)</span></label>
+        <textarea id="rp-msg" rows="5" maxlength="1500" placeholder="e.g. On job MRKU1234567 I pressed Save and it said Not saved."></textarea></div>
+      <div class="field"><label>Phone number for a call-back <span class="tag-line">(optional)</span></label><input type="text" id="rp-phone" maxlength="30" placeholder="e.g. 0803…"></div>
+      <div class="hint" style="margin-bottom:10px;">Your name, role, terminal, the screen you are on and your browser are sent with this. Your password and sign-in details never are.</div>
+      <button class="btn" id="rp-send" onclick="sendReport()">Send to tech support</button>
+    </div>`);
+}
+async function sendReport(){
+  const msg = (document.getElementById('rp-msg')||{}).value||'';
+  if(msg.trim().length<5){ toast('Please say a little more about what went wrong.'); return; }
+  const btn = document.getElementById('rp-send'); if(btn){ btn.disabled=true; btn.textContent='Sending…'; }
+  const payload = {
+    category: (document.getElementById('rp-cat')||{}).value||'Other',
+    message: msg.trim().slice(0,1500),
+    phone: ((document.getElementById('rp-phone')||{}).value||'').trim().slice(0,30),
+    context: {
+      tab: state.activeTab||null, app: (document.title||'').slice(0,60), page: location.pathname,
+      ua: (navigator.userAgent||'').slice(0,250), screen: innerWidth+'x'+innerHeight, online: navigator.onLine,
+      errors: (window.__recentErrors||[]).slice(-5)
+    }
+  };
+  try{
+    await apiFetch('/api/report', {method:'POST', body: JSON.stringify(payload)});
+    closeModal(); toast('Thank you. Tech support has your report.');
+  }catch(e){
+    if(btn){ btn.disabled=false; btn.textContent='Send to tech support'; }
+    if(e && e.status===401){ sessionExpired(); return; }
+    toast(e && e.status===429 ? 'You have sent several reports just now. Please wait a few minutes.' : 'Could not send the report. Check your connection and try again.');
+  }
+}
 function adminResetPassword(uid){
   const u = userById(uid);
   showModalHTML(`
